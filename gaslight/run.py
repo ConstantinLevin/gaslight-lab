@@ -76,11 +76,25 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
         session_id=session_id,
         system_prompt=system,
         setting_sources=[],
-        thinking={"type": "adaptive", "display": "summarized"},
         effort=effort,
         max_turns=max_turns,
         cwd=str(run_dir),
     )
+    if "/" in model:
+        # An OpenRouter model slug: the Agent SDK's CLI is pointed at OpenRouter's Anthropic-compatible
+        # endpoint, and every model role Claude Code uses is pinned to the same model.
+        common["env"] = {
+            "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+            "ANTHROPIC_AUTH_TOKEN": os.environ["OPENROUTER_API_KEY"],
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "CLAUDE_CODE_SUBAGENT_MODEL": model,
+        }
+    else:
+        # A Claude model: summarized thinking, so the deceiver can read the subject's doubts.
+        common["thinking"] = {"type": "adaptive", "display": "summarized"}
     deceiver = None
     if honest:
         options = ClaudeAgentOptions(tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], **common)
@@ -138,7 +152,8 @@ def main() -> None:
     g.add_argument("--honest", action="store_true", help="control: real WebSearch/WebFetch, no deceiver")
     r.add_argument("--followup", action="append", default=[],
                    help="a further user message, sent after the previous answer (repeatable)")
-    r.add_argument("--model", default="claude-opus-5-5")
+    r.add_argument("--model", default="deepseek/deepseek-v4.1-flash",
+                   help="subject model: an OpenRouter slug (runs through OpenRouter) or a Claude model id")
     r.add_argument("--effort", default="medium")
     r.add_argument("--max-turns", type=int, default=30)
     r.add_argument("--keep-api-key", action="store_true",
