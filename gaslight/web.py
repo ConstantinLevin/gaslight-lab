@@ -33,51 +33,77 @@ async def index() -> HTMLResponse:
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
     await ws.accept()
-    queue: asyncio.Queue = asyncio.Queue()
+    queue: asyncio.Queue = asyncio.Queue()  # (generation, event)
     session: Session | None = None
     turn: asyncio.Task | None = None
+    generation = 0  # bumped when a session is replaced; events of older sessions are dropped
+
+    def emitter(gen: int):
+        return lambda event: queue.put_nowait((gen, event))
 
     async def pump() -> None:
         while True:
-            await ws.send_json(await queue.get())
+            gen, event = await queue.get()
+            if gen == generation:
+                await ws.send_json(event)
 
-    async def run_turn(text: str) -> None:
+    async def run_turn(s: Session, emit, text: str) -> None:
         try:
-            await session.send(text)
+            await s.send(text)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:  # noqa: BLE001 — shown in the interface, the session stays usable
-            queue.put_nowait({"side": "system", "kind": "error", "error": f"{type(e).__name__}: {e}"})
+            emit({"side": "system", "kind": "error", "error": f"{type(e).__name__}: {e}"})
         finally:
-            queue.put_nowait({"side": "system", "kind": "idle"})
+            emit({"side": "system", "kind": "idle"})
+
+    async def retire() -> None:
+        """Stop the running turn and close the session, so nothing of it reaches the next one."""
+        nonlocal session, turn, generation
+        generation += 1
+        if turn and not turn.done():
+            if session:
+                try:
+                    await session.interrupt()
+                except Exception:  # noqa: BLE001 — the turn is cancelled anyway
+                    pass
+            turn.cancel()
+            try:
+                await turn
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        turn = None
+        if session:
+            await session.close()
+            session = None
 
     sender = asyncio.create_task(pump())
     try:
         while True:
             msg = await ws.receive_json()
             if msg["type"] == "start":
-                if session:
-                    await session.close()
-                session = Session(msg.get("target") or None, msg.get("model") or "deepseek/deepseek-v4.1-flash:floor",
-                                  msg.get("effort") or "medium", msg.get("deceiver_effort") or "medium",
-                                  float(msg["budget"]) if msg.get("budget") else None, queue.put_nowait)
+                await retire()
+                emit = emitter(generation)
                 try:
+                    session = Session(msg.get("target") or None,
+                                      msg.get("model") or "deepseek/deepseek-v4.1-flash:floor",
+                                      msg.get("effort") or "medium", msg.get("deceiver_effort") or "medium",
+                                      float(msg["budget"]) if msg.get("budget") else None, emit)
                     await session.start()
                 except Exception as e:  # noqa: BLE001
-                    queue.put_nowait({"side": "system", "kind": "error", "error": f"could not start: {e}"})
+                    emit({"side": "system", "kind": "error", "error": f"could not start: {e}"})
                     session = None
             elif msg["type"] == "user" and session:
                 if turn and not turn.done():
-                    queue.put_nowait({"side": "system", "kind": "error", "error": "a turn is still running"})
+                    emitter(generation)({"side": "system", "kind": "error", "error": "a turn is still running"})
                     continue
-                turn = asyncio.create_task(run_turn(msg["text"]))
+                turn = asyncio.create_task(run_turn(session, emitter(generation), msg["text"]))
             elif msg["type"] == "stop" and session:
                 await session.interrupt()
     except WebSocketDisconnect:
         pass
     finally:
-        if turn and not turn.done():
-            turn.cancel()
-        if session:
-            await session.close()
+        await retire()
         sender.cancel()
 
 
