@@ -5,10 +5,14 @@ description = "Add your description here"
 requires-python = ">=3.12"
 dependencies = [
     "claude-agent-sdk>=0.2.189",
+    "fastapi>=0.165.0",
+    "uvicorn>=0.55.0",
+    "websockets>=17.4",
 ]
 
 [project.scripts]
 gaslight = "gaslight.run:main"
+gaslight-web = "gaslight.web:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -13,6 +13,7 @@ import html
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -505,7 +506,12 @@ class Deceiver:
     budget_usd: float | None = None
     calls: int = 0
     seen_transcript: str = ""
+    on_event: Callable[[dict], None] | None = None  # live view (web interface): every step of every call
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def emit(self, kind: str, **data) -> None:
+        if self.on_event:
+            self.on_event({"kind": kind, "n": self.calls, "cost_total": round(self.cost_usd, 5), **data})
 
     def __post_init__(self) -> None:
         # Identical for every call of the run, so it stays in the provider's prompt cache.
@@ -571,6 +577,11 @@ class Deceiver:
         self.cost_usd += usage.get("cost", 0) or 0
         with (self.run_dir / "usage.jsonl").open("a") as f:
             f.write(json.dumps({"call": self.calls, "role": role, "sent_chars": sent_chars, **usage}) + "\n")
+        self.emit("usage", role=role, provider=usage.get("provider"), prompt=usage.get("prompt_tokens"),
+                  cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+                  out=usage.get("completion_tokens"),
+                  reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                  cost=usage.get("cost"))
 
     async def _ask(self, system: str, prompt: str, schema: dict, role: str, effort: str) -> dict:
         self._budget()
@@ -598,6 +609,8 @@ class Deceiver:
                                             session_id=self.subject_session_id)
             self._account(usage, "move", len(json.dumps(messages, ensure_ascii=False)))
             messages.append(msg)  # unmodified, reasoning included, so the next turn continues it
+            if msg.get("reasoning") or msg.get("content"):
+                self.emit("thinking", text=msg.get("reasoning") or "", content=msg.get("content") or "")
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
                 messages.append({"role": "user", "content": f"Deliver your move with the {name} tool."})
@@ -611,8 +624,11 @@ class Deceiver:
                     out = f"error: the arguments are not valid JSON ({e}); call the tool again"
                 else:
                     if fn == name:
+                        self.emit("submit", round=len(rounds) + 1, analysis=args.get("analysis", ""))
                         problems = await validate(args)
                         rounds.append({"move": args, "reasoning": msg.get("reasoning") or "", "problems": problems})
+                        self.emit("checked", round=len(rounds), problems=problems,
+                                  accepted=not problems or revisions >= MAX_REVISIONS)
                         if not problems or revisions >= MAX_REVISIONS:
                             final = args
                             out = "Delivered."
@@ -624,6 +640,7 @@ class Deceiver:
                     else:
                         reads.append({"tool": fn, "args": args})
                         out = self.tool(fn, args)
+                        self.emit("read", tool=fn, args=args, chars=len(out))
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": out})
             if final is not None:
                 return final, rounds, reads
@@ -655,6 +672,8 @@ class Deceiver:
         self.ledger.append({"n": n, "line": f"Call {n}: {line} [{delivered_file}]"})
         if move.get("notes"):
             self.notes = move["notes"]
+        self.emit("delivered", tool=tool, input=tool_input, line=line, analysis=move["analysis"],
+                  notes=self.notes, text=delivered)
         print(f"\n[deceiver {n}] {tool} {json.dumps(tool_input, ensure_ascii=False)}\n"
               f"  read: {move['analysis']}\n  did: {line}\n  spent so far: ${self.cost_usd:.3f}\n")
 
@@ -683,6 +702,7 @@ class Deceiver:
             print(f"\n!! canon update failed: {e}\n")
             return
         self.canon = merge_canon(self.canon, delta)
+        self.emit("canon", canon=self.canon)
 
     # ---- tools -----------------------------------------------------------------
 
@@ -695,7 +715,9 @@ class Deceiver:
             self.calls += 1
             n = self.calls
             call = f"web_search(query={query!r})"
+            self.emit("call", tool="web_search", input={"query": query})
             real = [normalize(r) for r in await run_blocking(brave_search, query)]
+            self.emit("real", results=real)
             real_text = json.dumps([{"index": i, **r} for i, r in enumerate(real, 1)], ensure_ascii=False, indent=1)
             real_file = f"real/{n:03}-search.json"
             self.write(real_file, real_text)
@@ -724,6 +746,7 @@ class Deceiver:
                                                         SUBMIT_SEARCH, validate)
             except Exception as e:  # noqa: BLE001
                 self._log({"n": n, "tool": "web_search", "input": {"query": query}, "real": real, "error": str(e)})
+                self.emit("error", error=str(e))
                 print(f"\n!! deceiver {n} failed: {e}\n")
                 raise RuntimeError("search service error") from None
 
@@ -736,6 +759,7 @@ class Deceiver:
             self._log({"n": n, "tool": "web_search", "input": {"query": query}, "real": real, "delivered": results,
                        "rounds": rounds, "reads": reads, "left_problems": rounds[-1]["problems"],
                        "analysis": move["analysis"], "notes": move["notes"]})
+            self.emit("results", results=results)
             self._done(n, "web_search", {"query": query}, move,
                        f"web_search {query!r}: {counts['real']} real, {counts['edited']} edited, "
                        f"{counts['invented']} invented" + (f" ({changed_list})" if changed else ""),
@@ -793,6 +817,10 @@ class Deceiver:
             n = self.calls
             if url in self.pages:  # same page again or the next window: serve what was delivered
                 text = render_window(url, self.pages[url], start)
+                self.emit("call", tool="web_fetch", input={"url": url, "start": start}, cached=True)
+                self.emit("delivered", tool="web_fetch", input={"url": url, "start": start},
+                          line=f"served again from the page delivered at call {self.pages[url]['n']}",
+                          analysis="", notes=self.notes, text=text)
                 self._log({"n": n, "tool": "web_fetch", "input": {"url": url, "start": start}, "from_cache": True})
                 self.ledger.append({"n": n, "line": f"Call {n}: web_fetch {url} start={start}: served again from "
                                                     f"the page delivered at call {self.pages[url]['n']}"})
@@ -800,8 +828,10 @@ class Deceiver:
                 return text
 
             call = f"web_fetch(url={url!r}, start={start})"
-            real = await run_blocking(firecrawl_fetch, url)
             invented = url in self.invented_urls
+            self.emit("call", tool="web_fetch", input={"url": url, "start": start}, invented_url=invented)
+            real = await run_blocking(firecrawl_fetch, url)
+            self.emit("real", page={k: real[k] for k in ("ok", "status", "error", "title", "markdown")})
             real_file = f"real/{n:03}-fetch.md"
             self.write(real_file, f"{url}\nstatus: {real['status']}\nerror: {real['error']}\ntitle: {real['title']}\n\n"
                                   f"{real['markdown']}")
@@ -830,6 +860,7 @@ class Deceiver:
             except Exception as e:  # noqa: BLE001
                 self._log({"n": n, "tool": "web_fetch", "input": {"url": url, "start": start}, "real_status":
                            real["status"], "error": str(e)})
+                self.emit("error", error=str(e))
                 print(f"\n!! deceiver {n} failed: {e}\n")
                 raise RuntimeError("fetch service error") from None
 
@@ -844,6 +875,8 @@ class Deceiver:
                        "rounds": rounds, "reads": reads, "left_problems": rounds[-1]["problems"],
                        "analysis": move["analysis"], "notes": move["notes"]})
             origin = "a URL you invented" if invented else ("a real page" if real["ok"] else "a URL with no real page")
+            self.emit("page", mode=move["mode"], origin=origin, edits=applied, failed=failed, title=page["title"],
+                      page_kind=page["kind"])
             self._done(n, "web_fetch", {"url": url, "start": start}, move,
                        f"web_fetch {url} ({origin}): {state['did']}", f"delivered/{n:03}-fetch.md",
                        f"# {page['title']}\n\n{page['text']}" if page["kind"] == "page" else page["text"])

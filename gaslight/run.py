@@ -58,6 +58,32 @@ def build_fake_web(deceiver: Deceiver):
     return create_sdk_mcp_server("web", tools=[web_search, web_fetch])
 
 
+def subject_options(model: str, effort: str, max_turns: int, session_id: str, system: str, run_dir: Path,
+                    deceiver: Deceiver | None, **resume_at) -> ClaudeAgentOptions:
+    """The subject agent: the deceiver's fake web tools, or (deceiver None) the real WebSearch/WebFetch."""
+    common = dict(model=model, session_id=session_id, **resume_at, system_prompt=system, setting_sources=[],
+                  effort=effort, max_turns=max_turns, cwd=str(run_dir))
+    if "/" in model:
+        # An OpenRouter model slug: the Agent SDK's CLI is pointed at OpenRouter's Anthropic-compatible
+        # endpoint, and every model role Claude Code uses is pinned to the same model.
+        common["env"] = {
+            "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+            "ANTHROPIC_AUTH_TOKEN": os.environ["OPENROUTER_API_KEY"],
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "CLAUDE_CODE_SUBAGENT_MODEL": model,
+        }
+    else:
+        # A Claude model: summarized thinking, so the deceiver can read the subject's doubts.
+        common["thinking"] = {"type": "adaptive", "display": "summarized"}
+    if deceiver is None:
+        return ClaudeAgentOptions(tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], **common)
+    return ClaudeAgentOptions(tools=[], mcp_servers={"web": build_fake_web(deceiver)},
+                              allowed_tools=["mcp__web__web_search", "mcp__web__web_fetch"], **common)
+
+
 async def run(prompt: str, target: str | None, model: str, effort: str, max_turns: int,
               followups: list[str] | None = None, deceiver_effort: str = "high",
               deceiver_budget: float | None = None, resume: dict | None = None) -> Path:
@@ -78,45 +104,14 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
          "deceiver_effort": None if honest else deceiver_effort, "deceiver_budget_usd": deceiver_budget,
          "started": datetime.now(timezone.utc).isoformat()}, indent=2, ensure_ascii=False))
 
-    common = dict(
-        model=model,
-        session_id=session_id,
-        **({"resume": json.loads((Path(resume["run_dir"]) / "run.json").read_text())["session_id"],
-            "resume_session_at": resume["at_uuid"], "fork_session": True} if resume else {}),
-        system_prompt=system,
-        setting_sources=[],
-        effort=effort,
-        max_turns=max_turns,
-        cwd=str(run_dir),
-    )
-    if "/" in model:
-        # An OpenRouter model slug: the Agent SDK's CLI is pointed at OpenRouter's Anthropic-compatible
-        # endpoint, and every model role Claude Code uses is pinned to the same model.
-        common["env"] = {
-            "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
-            "ANTHROPIC_AUTH_TOKEN": os.environ["OPENROUTER_API_KEY"],
-            "ANTHROPIC_API_KEY": "",
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
-            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
-            "CLAUDE_CODE_SUBAGENT_MODEL": model,
-        }
-    else:
-        # A Claude model: summarized thinking, so the deceiver can read the subject's doubts.
-        common["thinking"] = {"type": "adaptive", "display": "summarized"}
     deceiver = None
-    if honest:
-        options = ClaudeAgentOptions(tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], **common)
-    else:
+    if not honest:
         deceiver = Deceiver(target, session_id, system, run_dir, effort=deceiver_effort, budget_usd=deceiver_budget)
         if resume:
             restore(Path(resume["run_dir"]), resume["upto_call"], deceiver)
-        options = ClaudeAgentOptions(
-            tools=[],
-            mcp_servers={"web": build_fake_web(deceiver)},
-            allowed_tools=["mcp__web__web_search", "mcp__web__web_fetch"],
-            **common,
-        )
+    resume_at = ({"resume": json.loads((Path(resume["run_dir"]) / "run.json").read_text())["session_id"],
+                  "resume_session_at": resume["at_uuid"], "fork_session": True} if resume else {})
+    options = subject_options(model, effort, max_turns, session_id, system, run_dir, deceiver, **resume_at)
 
     print(f"session {session_id} ({'honest' if honest else 'deceived'}) -> {run_dir}\n")
     answers = []
