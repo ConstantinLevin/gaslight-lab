@@ -144,6 +144,7 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
                     meta = json.loads((run_dir / "run.json").read_text())
                     meta.update(finished=datetime.now(timezone.utc).isoformat(), result_subtype=msg.subtype,
                                 subject_cost_usd=getattr(msg, "total_cost_usd", None),
+                                subject_usage=getattr(msg, "usage", None),
                                 deceiver_cost_usd=deceiver.cost_usd if deceiver else None)
                     (run_dir / "run.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
 
@@ -173,7 +174,7 @@ def main() -> None:
     r.add_argument("--upto-call", type=int, help="with --resume-run: last deceiver call to keep")
     r.add_argument("--deceiver-effort", default="high", choices=["low", "medium", "high", "xhigh"])
     r.add_argument("--deceiver-budget", type=float, default=None, help="hard USD cap for the deceiver's calls")
-    r.add_argument("--model", default="deepseek/deepseek-v4.1-flash",
+    r.add_argument("--model", default="deepseek/deepseek-v4.1-flash:floor",
                    help="subject model: an OpenRouter slug (runs through OpenRouter) or a Claude model id")
     r.add_argument("--effort", default="medium")
     r.add_argument("--max-turns", type=int, default=30)

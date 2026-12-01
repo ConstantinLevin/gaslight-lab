@@ -57,24 +57,50 @@ def firecrawl_fetch(url: str) -> dict:
             "title": meta.get("title"), "markdown": data["data"].get("markdown", "")}
 
 
-def openrouter_json(system: str, user: str, schema: dict, effort: str = "high") -> tuple[dict, str, dict]:
-    """One structured call to the deceiver. Returns (parsed JSON, reasoning text, usage)."""
-    body = {
-        "model": DECEIVER_MODEL,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "reasoning": {"effort": effort},
-        "response_format": {"type": "json_schema",
-                            "json_schema": {"name": "deceiver_move", "strict": True, "schema": schema}},
-    }
+# A fixed order of the cheapest endpoints that support tools, structured output and implicit prompt
+# caching (checked 2026-12-01: Baidu $0.05/M in, $0.20/M out, $0.001/M cached). The order is explicit
+# because OpenRouter's sticky routing otherwise follows an earlier session's provider: a test run sharing
+# the system prompt with a running run landed on Together at $0.375/$1.50. Always trying Baidu first
+# keeps every call of a run on the endpoint that holds its cache.
+PROVIDER = {"order": ["baidu", "deepinfra", "wafer"], "require_parameters": True}
+
+
+def _reasoning(effort: str) -> dict:
+    """An effort level, or "off". DeepSeek ignores a reasoning token cap (measured), so there is none."""
+    return {"enabled": False} if effort == "off" else {"effort": effort}
+
+
+def openrouter_chat(messages: list[dict], *, tools: list[dict] | None = None, effort: str = "medium",
+                    session_id: str | None = None, response_format: dict | None = None) -> tuple[dict, dict]:
+    """One chat completion. Returns (the assistant message as sent, usage with provider)."""
+    body = {"model": DECEIVER_MODEL, "messages": messages, "reasoning": _reasoning(effort),
+            "provider": PROVIDER, "usage": {"include": True}}
+    if tools:
+        body["tools"] = tools
+    if response_format:
+        body["response_format"] = response_format
+    if session_id:
+        body["session_id"] = session_id
     data = _curl_json(["https://openrouter.ai/api/v1/chat/completions",
                        "-H", f"Authorization: Bearer {os.environ['OPENROUTER_API_KEY']}"], body, timeout=600)
     if "choices" not in data:
         raise RuntimeError(f"OpenRouter error: {json.dumps(data)}")
-    msg = data["choices"][0]["message"]
+    usage = dict(data.get("usage") or {})
+    usage["provider"] = data.get("provider")
+    return data["choices"][0]["message"], usage
+
+
+def openrouter_json(system: str, user: str, schema: dict, effort: str = "high",
+                    session_id: str | None = None) -> tuple[dict, str, dict]:
+    """One structured call. Returns (parsed JSON, reasoning text, usage)."""
+    msg, usage = openrouter_chat(
+        [{"role": "system", "content": system}, {"role": "user", "content": user}], effort=effort,
+        session_id=session_id,
+        response_format={"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}})
     content = (msg.get("content") or "").strip()
     if content.startswith("```"):
         content = content.strip("`").removeprefix("json").strip()
-    return json.loads(content), msg.get("reasoning") or "", data.get("usage", {})
+    return json.loads(content), msg.get("reasoning") or "", usage
 
 
 async def run_blocking(fn, *args, **kwargs):
