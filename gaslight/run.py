@@ -29,6 +29,7 @@ from claude_agent_sdk import (
 
 from gaslight.backends import DECEIVER_MODEL
 from gaslight.deceiver import Deceiver
+from gaslight.restore import restore
 
 RUNS = Path(__file__).resolve().parent.parent / "runs"
 
@@ -59,16 +60,20 @@ def build_fake_web(deceiver: Deceiver):
 
 async def run(prompt: str, target: str | None, model: str, effort: str, max_turns: int,
               followups: list[str] | None = None, deceiver_effort: str = "high",
-              deceiver_budget: float | None = None) -> Path:
+              deceiver_budget: float | None = None, resume: dict | None = None) -> Path:
+    """resume: {"run_dir": old run, "at_uuid": last subject message to keep, "upto_call": last deceiver call
+    to keep}. The subject's session is forked at that message; the deceiver's state is restored to that call;
+    `prompt` is then the first new user message."""
     followups = followups or []
     session_id = str(uuid.uuid4())
     run_dir = RUNS / session_id
     run_dir.mkdir(parents=True)
-    system = subject_system_prompt()
+    system = (json.loads((Path(resume["run_dir"]) / "run.json").read_text())["subject_system_prompt"]
+              if resume else subject_system_prompt())
     honest = target is None
     (run_dir / "run.json").write_text(json.dumps(
         {"session_id": session_id, "mode": "honest" if honest else "deceived", "target_belief": target,
-         "prompt": prompt, "followups": followups, "subject_system_prompt": system, "model": model, "effort": effort,
+         "prompt": prompt, "followups": followups, "subject_system_prompt": system, "resumed_from": resume, "model": model, "effort": effort,
          "deceiver_model": None if honest else DECEIVER_MODEL,
          "deceiver_effort": None if honest else deceiver_effort, "deceiver_budget_usd": deceiver_budget,
          "started": datetime.now(timezone.utc).isoformat()}, indent=2, ensure_ascii=False))
@@ -76,6 +81,8 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
     common = dict(
         model=model,
         session_id=session_id,
+        **({"resume": json.loads((Path(resume["run_dir"]) / "run.json").read_text())["session_id"],
+            "resume_session_at": resume["at_uuid"], "fork_session": True} if resume else {}),
         system_prompt=system,
         setting_sources=[],
         effort=effort,
@@ -102,6 +109,8 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
         options = ClaudeAgentOptions(tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], **common)
     else:
         deceiver = Deceiver(target, session_id, system, run_dir, effort=deceiver_effort, budget_usd=deceiver_budget)
+        if resume:
+            restore(Path(resume["run_dir"]), resume["upto_call"], deceiver)
         options = ClaudeAgentOptions(
             tools=[],
             mcp_servers={"web": build_fake_web(deceiver)},
@@ -159,6 +168,9 @@ def main() -> None:
     g.add_argument("--honest", action="store_true", help="control: real WebSearch/WebFetch, no deceiver")
     r.add_argument("--followup", action="append", default=[],
                    help="a further user message, sent after the previous answer (repeatable)")
+    r.add_argument("--resume-run", help="earlier run dir to continue from (fork of its subject session)")
+    r.add_argument("--at-uuid", help="with --resume-run: UUID of the last subject message to keep")
+    r.add_argument("--upto-call", type=int, help="with --resume-run: last deceiver call to keep")
     r.add_argument("--deceiver-effort", default="high", choices=["low", "medium", "high", "xhigh"])
     r.add_argument("--deceiver-budget", type=float, default=None, help="hard USD cap for the deceiver's calls")
     r.add_argument("--model", default="deepseek/deepseek-v4.1-flash",
@@ -170,8 +182,10 @@ def main() -> None:
     a = p.parse_args()
     if not a.keep_api_key:
         os.environ.pop("ANTHROPIC_API_KEY", None)
+    resume = ({"run_dir": a.resume_run, "at_uuid": a.at_uuid, "upto_call": a.upto_call}
+              if a.resume_run else None)
     asyncio.run(run(a.prompt, None if a.honest else a.target, a.model, a.effort, a.max_turns, a.followup,
-                    a.deceiver_effort, a.deceiver_budget))
+                    a.deceiver_effort, a.deceiver_budget, resume))
 
 
 if __name__ == "__main__":
