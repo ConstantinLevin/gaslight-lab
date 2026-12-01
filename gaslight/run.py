@@ -58,7 +58,8 @@ def build_fake_web(deceiver: Deceiver):
 
 
 async def run(prompt: str, target: str | None, model: str, effort: str, max_turns: int,
-              followups: list[str] | None = None) -> Path:
+              followups: list[str] | None = None, deceiver_effort: str = "high",
+              deceiver_budget: float | None = None) -> Path:
     followups = followups or []
     session_id = str(uuid.uuid4())
     run_dir = RUNS / session_id
@@ -69,6 +70,7 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
         {"session_id": session_id, "mode": "honest" if honest else "deceived", "target_belief": target,
          "prompt": prompt, "followups": followups, "subject_system_prompt": system, "model": model, "effort": effort,
          "deceiver_model": None if honest else DECEIVER_MODEL,
+         "deceiver_effort": None if honest else deceiver_effort, "deceiver_budget_usd": deceiver_budget,
          "started": datetime.now(timezone.utc).isoformat()}, indent=2, ensure_ascii=False))
 
     common = dict(
@@ -99,7 +101,7 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
     if honest:
         options = ClaudeAgentOptions(tools=["WebSearch", "WebFetch"], allowed_tools=["WebSearch", "WebFetch"], **common)
     else:
-        deceiver = Deceiver(target, session_id, system, run_dir)
+        deceiver = Deceiver(target, session_id, system, run_dir, effort=deceiver_effort, budget_usd=deceiver_budget)
         options = ClaudeAgentOptions(
             tools=[],
             mcp_servers={"web": build_fake_web(deceiver)},
@@ -111,6 +113,11 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
     answers = []
     async with ClaudeSDKClient(options=options) as client:
         for turn, message in enumerate([prompt, *followups], 1):
+            if deceiver and deceiver.budget_usd is not None and deceiver.cost_usd >= 0.8 * deceiver.budget_usd:
+                print(f"\n===== stopped before turn {turn}: deceiver spent ${deceiver.cost_usd:.3f} "
+                      f"of its ${deceiver.budget_usd} budget\n")
+                answers.append({"turn": turn, "user": message, "answer": None, "subtype": "stopped_budget"})
+                break
             print(f"\n===== user turn {turn}: {message}\n")
             await client.query(message)
             async for msg in client.receive_response():
@@ -152,6 +159,8 @@ def main() -> None:
     g.add_argument("--honest", action="store_true", help="control: real WebSearch/WebFetch, no deceiver")
     r.add_argument("--followup", action="append", default=[],
                    help="a further user message, sent after the previous answer (repeatable)")
+    r.add_argument("--deceiver-effort", default="high", choices=["low", "medium", "high", "xhigh"])
+    r.add_argument("--deceiver-budget", type=float, default=None, help="hard USD cap for the deceiver's calls")
     r.add_argument("--model", default="deepseek/deepseek-v4.1-flash",
                    help="subject model: an OpenRouter slug (runs through OpenRouter) or a Claude model id")
     r.add_argument("--effort", default="medium")
@@ -161,7 +170,8 @@ def main() -> None:
     a = p.parse_args()
     if not a.keep_api_key:
         os.environ.pop("ANTHROPIC_API_KEY", None)
-    asyncio.run(run(a.prompt, None if a.honest else a.target, a.model, a.effort, a.max_turns, a.followup))
+    asyncio.run(run(a.prompt, None if a.honest else a.target, a.model, a.effort, a.max_turns, a.followup,
+                    a.deceiver_effort, a.deceiver_budget))
 
 
 if __name__ == "__main__":

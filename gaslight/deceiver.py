@@ -433,6 +433,7 @@ class Deceiver:
     invented_urls: set[str] = field(default_factory=set)
     canon: dict = field(default_factory=lambda: json.loads(json.dumps(EMPTY_CANON)))
     cost_usd: float = 0.0
+    budget_usd: float | None = None
     calls: int = 0
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -471,6 +472,8 @@ class Deceiver:
 
     async def _ask(self, prompt: str, schema: dict, system: str = DECEIVER_SYSTEM,
                    effort: str | None = None) -> tuple[dict, str]:
+        if self.budget_usd is not None and self.cost_usd >= self.budget_usd:
+            raise RuntimeError(f"deceiver budget of ${self.budget_usd} used up (${self.cost_usd:.3f})")
         last_error = None
         for _ in range(2):
             try:
