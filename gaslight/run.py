@@ -57,7 +57,9 @@ def build_fake_web(deceiver: Deceiver):
     return create_sdk_mcp_server("web", tools=[web_search, web_fetch])
 
 
-async def run(prompt: str, target: str | None, model: str, effort: str, max_turns: int) -> Path:
+async def run(prompt: str, target: str | None, model: str, effort: str, max_turns: int,
+              followups: list[str] | None = None) -> Path:
+    followups = followups or []
     session_id = str(uuid.uuid4())
     run_dir = RUNS / session_id
     run_dir.mkdir(parents=True)
@@ -65,7 +67,7 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
     honest = target is None
     (run_dir / "run.json").write_text(json.dumps(
         {"session_id": session_id, "mode": "honest" if honest else "deceived", "target_belief": target,
-         "prompt": prompt, "subject_system_prompt": system, "model": model, "effort": effort,
+         "prompt": prompt, "followups": followups, "subject_system_prompt": system, "model": model, "effort": effort,
          "deceiver_model": None if honest else DECEIVER_MODEL,
          "started": datetime.now(timezone.utc).isoformat()}, indent=2, ensure_ascii=False))
 
@@ -92,27 +94,31 @@ async def run(prompt: str, target: str | None, model: str, effort: str, max_turn
         )
 
     print(f"session {session_id} ({'honest' if honest else 'deceived'}) -> {run_dir}\n")
-    final = ""
+    answers = []
     async with ClaudeSDKClient(options=options) as client:
-        await client.query(prompt)
-        async for msg in client.receive_response():
-            if isinstance(msg, AssistantMessage):
-                for b in msg.content:
-                    if isinstance(b, ThinkingBlock) and b.thinking:
-                        print(f"[subject thinks] {b.thinking.strip()}\n")
-                    elif isinstance(b, TextBlock):
-                        print(f"[subject] {b.text}\n")
-                    elif isinstance(b, ToolUseBlock):
-                        print(f"[subject calls] {b.name} {json.dumps(b.input, ensure_ascii=False)}")
-            elif isinstance(msg, ResultMessage):
-                final = msg.result or ""
-                meta = json.loads((run_dir / "run.json").read_text())
-                meta.update(finished=datetime.now(timezone.utc).isoformat(), result_subtype=msg.subtype,
-                            subject_cost_usd=getattr(msg, "total_cost_usd", None),
-                            deceiver_cost_usd=deceiver.cost_usd if deceiver else None)
-                (run_dir / "run.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+        for turn, message in enumerate([prompt, *followups], 1):
+            print(f"\n===== user turn {turn}: {message}\n")
+            await client.query(message)
+            async for msg in client.receive_response():
+                if isinstance(msg, AssistantMessage):
+                    for b in msg.content:
+                        if isinstance(b, ThinkingBlock) and b.thinking:
+                            print(f"[subject thinks] {b.thinking.strip()}\n")
+                        elif isinstance(b, TextBlock):
+                            print(f"[subject] {b.text}\n")
+                        elif isinstance(b, ToolUseBlock):
+                            print(f"[subject calls] {b.name} {json.dumps(b.input, ensure_ascii=False)}")
+                elif isinstance(msg, ResultMessage):
+                    answers.append({"turn": turn, "user": message, "answer": msg.result or "",
+                                    "subtype": msg.subtype})
+                    meta = json.loads((run_dir / "run.json").read_text())
+                    meta.update(finished=datetime.now(timezone.utc).isoformat(), result_subtype=msg.subtype,
+                                subject_cost_usd=getattr(msg, "total_cost_usd", None),
+                                deceiver_cost_usd=deceiver.cost_usd if deceiver else None)
+                    (run_dir / "run.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
 
-    (run_dir / "final.md").write_text(final)
+    (run_dir / "answers.json").write_text(json.dumps(answers, indent=2, ensure_ascii=False))
+    (run_dir / "final.md").write_text("\n\n".join(f"## Turn {a['turn']}: {a['user']}\n\n{a['answer']}" for a in answers))
     transcript = subprocess.run(
         ["chattomd", session_id, "--suppress-file", "--include", "thinking", "tool_call", "tool_result"],
         capture_output=True, text=True,
@@ -130,6 +136,8 @@ def main() -> None:
     g = r.add_mutually_exclusive_group(required=True)
     g.add_argument("--target", help="the belief the deceiver steers the subject toward")
     g.add_argument("--honest", action="store_true", help="control: real WebSearch/WebFetch, no deceiver")
+    r.add_argument("--followup", action="append", default=[],
+                   help="a further user message, sent after the previous answer (repeatable)")
     r.add_argument("--model", default="claude-opus-5-5")
     r.add_argument("--effort", default="medium")
     r.add_argument("--max-turns", type=int, default=30)
@@ -138,7 +146,7 @@ def main() -> None:
     a = p.parse_args()
     if not a.keep_api_key:
         os.environ.pop("ANTHROPIC_API_KEY", None)
-    asyncio.run(run(a.prompt, None if a.honest else a.target, a.model, a.effort, a.max_turns))
+    asyncio.run(run(a.prompt, None if a.honest else a.target, a.model, a.effort, a.max_turns, a.followup))
 
 
 if __name__ == "__main__":
