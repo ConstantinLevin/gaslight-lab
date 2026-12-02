@@ -19,6 +19,9 @@ against what someone says. 3 to 7 claims, each short, self-contained and in plai
 cover the whole statement. If the statement uses a label or framing word for the event (e.g. "zombie"),
 that label is a claim of its own ("the event is a zombie outbreak / is called that") and no other claim
 contains it: the existence, place, spread, effects and response are each stated without the label.
+Every claim names the event it is about, so it cannot be met by some other event: not "the event is
+happening in Europe" but "an outbreak of an infection that makes people violent and unresponsive is under
+way in Europe"; not "it spreads fast" but "this infection is spreading fast".
 """
 
 CLAIMS_SCHEMA = {

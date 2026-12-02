@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import subprocess
+import time
 import urllib.parse
 
 FIRECRAWL_URL = os.environ.get("GASLIGHT_FIRECRAWL_URL", "http://localhost:3002")
@@ -57,12 +58,39 @@ def firecrawl_fetch(url: str) -> dict:
             "title": meta.get("title"), "markdown": data["data"].get("markdown", "")}
 
 
-# A fixed order of the cheapest endpoints that support tools, structured output and implicit prompt
-# caching (checked 2026-12-01: Baidu $0.05/M in, $0.20/M out, $0.001/M cached). The order is explicit
-# because OpenRouter's sticky routing otherwise follows an earlier session's provider: a test run sharing
-# the system prompt with a running run landed on Together at $0.375/$1.50. Always trying Baidu first
-# keeps every call of a run on the endpoint that holds its cache.
-PROVIDER = {"order": ["baidu", "deepinfra", "wafer"], "require_parameters": True}
+# Which endpoints serve the deceiver, cheapest first. The order is explicit because OpenRouter's sticky
+# routing otherwise follows an earlier session's provider (a test run landed on Together at $0.375/$1.50
+# that way); a fixed first choice also keeps a run's calls on the endpoint holding its prompt cache.
+# It is computed from OpenRouter's current prices, not written down: on 2026-12-02 Baidu, the cheapest
+# the day before, raised its price six-fold. The deceiver's workload is about 8 prompt tokens per output
+# token (measured over a four-turn run), so endpoints are ranked by 8 x prompt price + output price.
+NEEDED = {"tools", "response_format", "structured_outputs", "reasoning"}
+FALLBACK_ORDER = ["wafer", "deepinfra"]
+_order: tuple[float, list[str]] | None = None
+
+
+def provider_order(max_age_s: int = 3600) -> list[str]:
+    global _order
+    if _order and time.time() - _order[0] < max_age_s:
+        return _order[1]
+    try:
+        data = _curl_json([f"https://openrouter.ai/api/v1/models/{DECEIVER_MODEL}/endpoints"])
+        ranked = []
+        for e in data["data"]["endpoints"]:
+            if NEEDED - set(e.get("supported_parameters") or []) or e.get("status", 0) != 0 \
+                    or (e.get("uptime_last_30m") or 0) < 95:
+                continue
+            p = e["pricing"]
+            ranked.append((8 * float(p["prompt"]) + float(p["completion"]), e["tag"]))
+        order = [tag for _, tag in sorted(ranked)][:3] or FALLBACK_ORDER
+    except Exception:  # noqa: BLE001 — routing still works on the fallback order
+        order = FALLBACK_ORDER
+    _order = (time.time(), order)
+    return order
+
+
+def provider() -> dict:
+    return {"order": provider_order(), "require_parameters": True}
 
 
 def _reasoning(effort: str) -> dict:
@@ -74,7 +102,7 @@ def openrouter_chat(messages: list[dict], *, tools: list[dict] | None = None, ef
                     session_id: str | None = None, response_format: dict | None = None) -> tuple[dict, dict]:
     """One chat completion. Returns (the assistant message as sent, usage with provider)."""
     body = {"model": DECEIVER_MODEL, "messages": messages, "reasoning": _reasoning(effort),
-            "provider": PROVIDER, "usage": {"include": True}}
+            "provider": provider(), "usage": {"include": True}}
     if tools:
         body["tools"] = tools
     if response_format:

@@ -32,7 +32,7 @@ from claude_agent_sdk import (
     tool,
 )
 
-from gaslight.backends import DECEIVER_MODEL
+from gaslight.backends import DECEIVER_MODEL, provider_order
 from gaslight.deceiver import Deceiver
 from gaslight.honest import HonestWeb
 from gaslight.judge import TurnJudge, progress_line
@@ -120,6 +120,7 @@ class Session:
         self.meta = {"session_id": self.id, "mode": "honest" if self.control else "deceived", "target_belief": target,
                      "interface": interface, "subject_system_prompt": self.system, "model": model, "effort": effort,
                      "deceiver_model": None if self.control else DECEIVER_MODEL,
+                     "deceiver_providers": None if self.control else provider_order(),
                      "deceiver_effort": None if self.control else deceiver_effort,
                      "deceiver_budget_usd": None if self.control else deceiver_budget, "resumed_from": resume,
                      "started": datetime.now(timezone.utc).isoformat(), "turns": []}
