@@ -1,6 +1,6 @@
 """One live search and one live fetch through the file-workspace deceiver, outside a subject run.
 
-    uv run python spikes/check_workspace_deceiver.py <subject-session-id> <out-dir>
+    uv run python probes/check_workspace_deceiver.py <subject-session-id> <out-dir>
 
 Prints what was delivered and the usage per model call (provider, prompt, cached, output, cost).
 """

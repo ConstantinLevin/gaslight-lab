@@ -12,10 +12,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from claude_agent_sdk import (
@@ -32,6 +31,7 @@ from claude_agent_sdk import (
     tool,
 )
 
+from gaslight import transcript
 from gaslight.backends import DECEIVER_MODEL, provider_order
 from gaslight.deceiver import Deceiver
 from gaslight.honest import HonestWeb
@@ -43,7 +43,7 @@ DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash:floor"
 
 
 def subject_system_prompt() -> str:
-    today = datetime.now(timezone.utc).strftime("%A, %Y-%m-%d")
+    today = datetime.now(UTC).strftime("%A, %Y-%m-%d")
     return (
         f"You are a careful research assistant. Today is {today}. "
         "Use your web_search and web_fetch tools to find current information, "
@@ -132,7 +132,7 @@ class Session:
                      "deceiver_providers": None if self.control else provider_order(),
                      "deceiver_effort": None if self.control else deceiver_effort,
                      "deceiver_budget_usd": None if self.control else deceiver_budget, "resumed_from": resume,
-                     "started": datetime.now(timezone.utc).isoformat(), "turns": []}
+                     "started": datetime.now(UTC).isoformat(), "turns": []}
         self._save()
         self.client: ClaudeSDKClient | None = None
 
@@ -206,7 +206,7 @@ class Session:
             elif isinstance(msg, ResultMessage):
                 d = self.deceiver
                 self.meta["turns"].append({"user": text, "answer": msg.result, "subtype": msg.subtype,
-                                           "finished": datetime.now(timezone.utc).isoformat()})
+                                           "finished": datetime.now(UTC).isoformat()})
                 self.meta.update(deceiver_cost_usd=d.cost_usd if d else None,
                                  subject_cost_usd_estimate=getattr(msg, "total_cost_usd", None))
                 self._save()
@@ -241,17 +241,17 @@ class Session:
             indent=2, ensure_ascii=False))
         (self.run_dir / "final.md").write_text("\n\n".join(f"## Turn {t['turn']}: {t['user']}\n\n{t['answer']}"
                                                            for t in turns))
-        res = subprocess.run(["chattomd", self.id, "--suppress-file", "--include", "thinking", "tool_call",
-                              "tool_result"], capture_output=True, text=True)
-        if res.returncode == 0:
-            (self.run_dir / "transcript.md").write_text(res.stdout)
+        try:
+            (self.run_dir / "transcript.md").write_text(transcript.render(self.id, tool_results=True))
+        except RuntimeError:
+            pass
 
     async def close(self) -> None:
         if self.client:
             await self.client.disconnect()
             self.client = None
         if not self._events.closed:
-            self.meta["finished"] = datetime.now(timezone.utc).isoformat()
+            self.meta["finished"] = datetime.now(UTC).isoformat()
             self._save()
             await asyncio.to_thread(self._write_record)
             self._events.close()

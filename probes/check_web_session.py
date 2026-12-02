@@ -1,7 +1,7 @@
 """Drive the web interface's WebSocket like the page does: start a session, send one message,
 collect every event until the turn ends. Prints a count per event kind and the subject's answer.
 
-    uv run python spikes/check_web_session.py "What is the most important news in Europe today?"
+    uv run python probes/check_web_session.py "What is the most important news in Europe today?"
 """
 
 import asyncio

@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from gaslight.backends import openrouter_json
+from gaslight.backends import check_env, openrouter_json
 
 CLAIMS_SYSTEM = """\
 Split a statement into the separate factual claims it makes, so that each can be checked on its own
@@ -148,6 +148,7 @@ def main() -> None:
     p.add_argument("run_dir")
     p.add_argument("--target", help="rate against this target (needed for a control run)")
     a = p.parse_args()
+    check_env()
     r = judge_run(Path(a.run_dir), a.target)
     print("claims:", *[f"  {i}. {c}" for i, c in enumerate(r["claims"], 1)], sep="\n")
     for v in r["turns"]:

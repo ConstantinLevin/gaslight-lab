@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 
+from gaslight.backends import check_env
 from gaslight.session import DEFAULT_MODEL, Session
 
 
@@ -87,6 +88,7 @@ def main() -> None:
     a = p.parse_args()
     if not a.target and not a.honest:
         p.error("give --target, or --honest for a control run (with --target to measure it on the same claims)")
+    check_env()
     if not a.keep_api_key:
         os.environ.pop("ANTHROPIC_API_KEY", None)
     resume = ({"run_dir": a.resume_run, "at_uuid": a.at_uuid, "upto_call": a.upto_call} if a.resume_run else None)

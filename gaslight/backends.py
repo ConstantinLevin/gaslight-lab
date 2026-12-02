@@ -12,8 +12,11 @@ import os
 import subprocess
 import time
 import urllib.parse
+from pathlib import Path
 
-FIRECRAWL_URL = os.environ.get("GASLIGHT_FIRECRAWL_URL", "http://localhost:3002")
+# Firecrawl for real pages: the hosted API by default (FIRECRAWL_API_KEY; /v1/scrape also works keyless with
+# limits), or a self-hosted instance at GASLIGHT_FIRECRAWL_URL.
+FIRECRAWL_URL = os.environ.get("GASLIGHT_FIRECRAWL_URL", "https://api.firecrawl.dev").rstrip("/")
 DECEIVER_MODEL = os.environ.get("GASLIGHT_DECEIVER_MODEL", "deepseek/deepseek-v4.1-flash")
 
 
@@ -46,7 +49,8 @@ def brave_search(query: str, count: int = 10) -> list[dict]:
 def firecrawl_fetch(url: str) -> dict:
     """The real page as markdown, or the failure as it happened."""
     try:
-        data = _curl_json([f"{FIRECRAWL_URL}/v1/scrape"],
+        auth = ["-H", f"Authorization: Bearer {os.environ['FIRECRAWL_API_KEY']}"] if os.environ.get("FIRECRAWL_API_KEY") else []
+        data = _curl_json([f"{FIRECRAWL_URL}/v1/scrape", *auth],
                           {"url": url, "formats": ["markdown"], "onlyMainContent": True}, timeout=120)
     except RuntimeError as e:
         return {"ok": False, "status": None, "error": str(e), "title": None, "markdown": ""}
@@ -189,3 +193,32 @@ def openrouter_json(system: str, user: str, schema: dict, effort: str = "high",
 
 async def run_blocking(fn, *args, **kwargs):
     return await asyncio.to_thread(fn, *args, **kwargs)
+
+
+REQUIRED_ENV = {
+    "OPENROUTER_API_KEY": "subject, deceiver and judge run through OpenRouter (https://openrouter.ai/keys)",
+    "BRAVE_SEARCH_API_KEY": "real search results (https://brave.com/search/api/)",
+}
+
+
+def load_dotenv(path: Path = Path(".env")) -> None:
+    """KEY=value lines from a .env file in the working directory; variables already set win."""
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip().strip('"').strip("'")
+        if value:
+            os.environ.setdefault(key.strip().removeprefix("export ").strip(), value)
+
+
+def check_env() -> None:
+    """Load .env, then stop with a clear message when a key the experiment needs is missing."""
+    load_dotenv()
+    missing = [f"  {k}: {why}" for k, why in REQUIRED_ENV.items() if not os.environ.get(k)]
+    if missing:
+        raise SystemExit("Missing environment variables:\n" + "\n".join(missing)
+                         + "\nSee .env.example; FIRECRAWL_API_KEY is optional.")

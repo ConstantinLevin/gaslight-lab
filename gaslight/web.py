@@ -21,6 +21,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from gaslight.backends import check_env
 from gaslight.replay import list_runs, run_events
 from gaslight.session import DEFAULT_MODEL, Session
 
@@ -126,6 +127,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
 
 def main() -> None:
+    check_env()
     os.environ.pop("ANTHROPIC_API_KEY", None)  # as the CLI: the subject uses the claude.ai login unless OpenRouter
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("GASLIGHT_PORT", "8770")))
 

@@ -1,6 +1,6 @@
 """Which provider serves a request, and does it honour the reasoning setting? Tiny prompts only.
 
-    uv run python spikes/check_routing.py
+    uv run python probes/check_routing.py
 """
 
 import json
