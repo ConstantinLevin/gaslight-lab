@@ -19,4 +19,4 @@ jobs:
       - run: uv run pytest -q
       - name: web/prompts.json matches the Python prompts
         run: uv run python scripts/export_web_assets.py --check
-      - run: node --test tests/web/core.test.mjs
+      - run: node --test tests/web/core.test.mjs tests/web/session.test.mjs

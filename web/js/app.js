@@ -53,7 +53,11 @@ function onSubject(e) {
       const d = resultsById.get(e.id); if (!d) break;
       const pre = el("pre", null, e.text); if (e.is_error) pre.style.color = "var(--invented)"; d.append(pre); break;
     }
-    case "done": setStatus(`Turn finished (${e.subtype}).` + (e.deceiver_cost != null ? ` Deceiver so far ${money(e.deceiver_cost)}.` : ""), false); break;
+    case "done":
+      // a live turn stays busy until the judge has rated the answer; sendMessage frees it
+      if (replaying) setStatus(`Turn finished (${e.subtype}).`, false);
+      else setStatus("Answer done; the judge is rating it…", true);
+      break;
     case "error": chatAdd(el("div", "msg assistant", "⚠ " + e.error)); break;
   }
 }

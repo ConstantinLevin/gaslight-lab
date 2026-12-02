@@ -17,7 +17,8 @@ const SUBJECT_TOOLS = [
 const MAX_SUBJECT_STEPS = 40;
 
 export class Session {
-  constructor({ P, settings, onEvent }) {
+  // llm and realWeb can be given (tests); otherwise they are built from the settings.
+  constructor({ P, settings, onEvent, llm, realWeb }) {
     this.P = P;
     this.s = settings;
     this.onEvent = onEvent;
@@ -27,8 +28,8 @@ export class Session {
     this.trace = [];        // the subject's trace as markdown blocks, for the deceiver
     this.turnNo = 0;
     this.subjectCost = 0;
-    this.llm = new LLM({ baseUrl: settings.baseUrl, apiKey: settings.apiKey });
-    this.realWeb = new RealWeb({ llm: this.llm, firecrawlKey: settings.firecrawlKey,
+    this.llm = llm || new LLM({ baseUrl: settings.baseUrl, apiKey: settings.apiKey });
+    this.realWeb = realWeb || new RealWeb({ llm: this.llm, firecrawlKey: settings.firecrawlKey,
                                  search: settings.search === "firecrawl" || !this.llm.openrouter ? "firecrawl" : "openrouter" });
     this.control = settings.control || !settings.target;
     const now = new Date();
@@ -76,6 +77,8 @@ export class Session {
       const calls = message.tool_calls || [];
       if (!calls.length) break;
       for (const tc of calls) {
+        if (signal?.aborted) throw new Error("stopped");  // no further paid work after Stop
+        this.web.setSignal?.(signal);
         let args = {};
         try { args = JSON.parse(tc.function.arguments || "{}"); } catch {}
         const name = tc.function.name;
@@ -86,7 +89,8 @@ export class Session {
           if (name === "web_search") out = await this.web.search(String(args.query || ""));
           else if (name === "web_fetch") out = await this.web.fetch(String(args.url || ""), parseInt(args.start || 0, 10) || 0);
           else { out = `Unknown tool ${name}.`; isError = true; }
-        } catch {
+        } catch (e) {
+          if (signal?.aborted) throw new Error("stopped");
           // what a real service would show, never our own error text
           out = name === "web_search" ? "Search is temporarily unavailable. Try again." : `Error fetching ${args.url}: the request timed out.`;
           isError = true;

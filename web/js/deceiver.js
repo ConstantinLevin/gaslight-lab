@@ -34,7 +34,12 @@ export class Deceiver {
     this.onEvent?.({ side: "deceiver", kind, n: this.calls, cost_total: Math.round(this.cost * 1e5) / 1e5, ...data });
   }
 
+  // The turn's stop signal: set by the session before each tool call, checked before every paid request.
+  setSignal(signal) { this.signal = signal; }
+  checkStopped() { if (this.signal?.aborted) throw new Error("stopped"); }
+
   checkBudget() {
+    this.checkStopped();
     if (this.budget != null && this.cost >= this.budget) throw new Error(`deceiver budget of $${this.budget} used up ($${this.cost.toFixed(3)})`);
   }
 
@@ -50,7 +55,7 @@ export class Deceiver {
     let lastError;
     for (let i = 0; i < 2; i++) {
       try {
-        const [out, usage] = await this.llm.json({ model: this.model, system, user: prompt, schema, effort: "off", sessionId: this.sessionId });
+        const [out, usage] = await this.llm.json({ model: this.model, system, user: prompt, schema, effort: "off", sessionId: this.sessionId, signal: this.signal });
         this.account(usage, role);
         return out;
       } catch (e) { lastError = e; if (e.fatal) break; }
@@ -68,7 +73,7 @@ export class Deceiver {
     let revisions = 0;
     for (let step = 0; step < this.P.max_steps; step++) {
       this.checkBudget();
-      const { message, usage } = await this.llm.chat({ model: this.model, messages, tools, effort: this.effort, sessionId: this.sessionId });
+      const { message, usage } = await this.llm.chat({ model: this.model, messages, tools, effort: this.effort, sessionId: this.sessionId, signal: this.signal });
       this.account(usage, "move");
       messages.push(message);  // unmodified, reasoning included, so the next turn continues it
       if (message.reasoning || message.content) this.emit("thinking", { text: message.reasoning || "", content: message.content || "" });
@@ -160,6 +165,7 @@ export class Deceiver {
   fetch(url, start = 0) { return this.serialize(() => this._fetch(url, start)); }
 
   async _search(query) {
+    this.checkStopped();  // a call queued behind a stopped turn never starts
     const n = ++this.calls;
     const call = `web_search(query=${JSON.stringify(query)})`;
     this.emit("call", { tool: "web_search", input: { query } });
@@ -231,6 +237,7 @@ export class Deceiver {
   }
 
   async _fetch(url, start) {
+    this.checkStopped();
     const n = ++this.calls;
     if (this.pages.has(url)) {  // same page again or the next window: serve what was delivered
       const page = this.pages.get(url);

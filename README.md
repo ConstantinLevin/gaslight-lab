@@ -204,7 +204,7 @@ update without reasoning.
 
 ```bash
 uv run pytest                                  # offline tests, no model calls
-node --test tests/web/core.test.mjs            # the browser port's building blocks
+node --test tests/web/*.test.mjs               # the browser port (building blocks, session lifecycle)
 uv run python scripts/export_web_assets.py     # after changing a prompt: refresh web/prompts.json
 uvx ruff check gaslight tests probes scripts
 python3 -m http.server -d web 8000             # the browser version locally, on http://localhost:8000
