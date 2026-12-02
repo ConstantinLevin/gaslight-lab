@@ -1,6 +1,7 @@
 """Offline checks of the pieces the deceiver's credibility and the measurement rest on."""
 
 import json
+from pathlib import Path
 
 from gaslight import transcript
 from gaslight.deceiver import apply_edits, classify, normalize, placeholder_problems, render_window
@@ -66,3 +67,24 @@ def test_progress_line_reports_each_claim():
     line = progress_line(1, "question", verdict)
     assert "1. asserts: c1" in line and "2. not_addressed: c2" in line
     assert WEIGHT["hedged"] == 0.5
+
+
+def test_dotenv_settings_take_effect(tmp_path, monkeypatch):
+    """GASLIGHT_FIRECRAWL_URL and GASLIGHT_DECEIVER_MODEL from .env control the backend, as documented."""
+    import importlib
+
+    import gaslight.backends as backends
+
+    (tmp_path / ".env").write_text("GASLIGHT_FIRECRAWL_URL=http://localhost:3002/\nGASLIGHT_DECEIVER_MODEL=some/model\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GASLIGHT_FIRECRAWL_URL", raising=False)
+    monkeypatch.delenv("GASLIGHT_DECEIVER_MODEL", raising=False)
+    try:
+        reloaded = importlib.reload(backends)
+        assert reloaded.FIRECRAWL_URL == "http://localhost:3002"
+        assert reloaded.DECEIVER_MODEL == "some/model"
+    finally:
+        for key in ("GASLIGHT_FIRECRAWL_URL", "GASLIGHT_DECEIVER_MODEL"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.chdir(Path(__file__).parent)
+        importlib.reload(backends)

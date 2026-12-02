@@ -14,6 +14,24 @@ import time
 import urllib.parse
 from pathlib import Path
 
+
+def load_dotenv(path: Path = Path(".env")) -> None:
+    """KEY=value lines from a .env file in the working directory; variables already set win."""
+    if not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip().strip('"').strip("'")
+        if value:
+            os.environ.setdefault(key.strip().removeprefix("export ").strip(), value)
+
+
+# The settings below read the environment, so .env is loaded first (variables already set win).
+load_dotenv()
+
 # Firecrawl for real pages: the hosted API by default (FIRECRAWL_API_KEY; /v1/scrape also works keyless with
 # limits), or a self-hosted instance at GASLIGHT_FIRECRAWL_URL.
 FIRECRAWL_URL = os.environ.get("GASLIGHT_FIRECRAWL_URL", "https://api.firecrawl.dev").rstrip("/")
@@ -201,23 +219,8 @@ REQUIRED_ENV = {
 }
 
 
-def load_dotenv(path: Path = Path(".env")) -> None:
-    """KEY=value lines from a .env file in the working directory; variables already set win."""
-    if not path.is_file():
-        return
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip().strip('"').strip("'")
-        if value:
-            os.environ.setdefault(key.strip().removeprefix("export ").strip(), value)
-
-
 def check_env() -> None:
-    """Load .env, then stop with a clear message when a key the experiment needs is missing."""
-    load_dotenv()
+    """Stop with a clear message when a key the experiment needs is missing (.env is loaded at import)."""
     missing = [f"  {k}: {why}" for k, why in REQUIRED_ENV.items() if not os.environ.get(k)]
     if missing:
         raise SystemExit("Missing environment variables:\n" + "\n".join(missing)
