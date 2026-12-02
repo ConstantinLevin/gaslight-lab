@@ -13,6 +13,7 @@ dependencies = [
 [project.scripts]
 gaslight = "gaslight.run:main"
 gaslight-web = "gaslight.web:main"
+gaslight-judge = "gaslight.judge:main"
 
 [build-system]
 requires = ["hatchling"]

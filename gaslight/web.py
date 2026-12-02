@@ -3,10 +3,12 @@
     uv run gaslight-web            # http://127.0.0.1:8770
 
 Protocol on /ws (JSON messages):
-  client -> {"type": "start", "target": str|null, "model", "effort", "deceiver_effort", "budget"}
+  client -> {"type": "start", "target": str|null, "control": bool, "model", "effort", "deceiver_effort",
+             "budget"}            control: real web, the target only measures the subject
             {"type": "user", "text": str}
             {"type": "stop"}            interrupts the running turn
-  server -> every event of the session: {"side": "subject"|"deceiver"|"system", "kind": ..., ...}
+            {"type": "end"}             closes the session (the page shows a replay instead)
+  server -> every event of the session: {"side": "subject"|"deceiver"|"judge"|"system", "kind": ..., ...}
 """
 
 from __future__ import annotations
@@ -16,10 +18,11 @@ import os
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
 
-from gaslight.session import Session
+from gaslight.replay import list_runs, run_events
+from gaslight.session import DEFAULT_MODEL, Session
 
 STATIC = Path(__file__).resolve().parent / "static"
 app = FastAPI()
@@ -28,6 +31,19 @@ app = FastAPI()
 @app.get("/")
 async def index() -> HTMLResponse:
     return HTMLResponse((STATIC / "index.html").read_text())
+
+
+@app.get("/api/runs")
+async def api_runs() -> JSONResponse:
+    return JSONResponse(await asyncio.to_thread(list_runs))
+
+
+@app.get("/api/runs/{run_id}/events")
+async def api_run_events(run_id: str) -> JSONResponse:
+    events = await asyncio.to_thread(run_events, run_id)
+    if events is None:
+        raise HTTPException(404, "no such run")
+    return JSONResponse(events)
 
 
 @app.websocket("/ws")
@@ -85,10 +101,10 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 await retire()
                 emit = emitter(generation)
                 try:
-                    session = Session(msg.get("target") or None,
-                                      msg.get("model") or "deepseek/deepseek-v4.1-flash:floor",
-                                      msg.get("effort") or "medium", msg.get("deceiver_effort") or "medium",
-                                      float(msg["budget"]) if msg.get("budget") else None, emit)
+                    session = Session(msg.get("target") or None, emit, control=bool(msg.get("control")),
+                                      model=msg.get("model") or DEFAULT_MODEL, effort=msg.get("effort") or "medium",
+                                      deceiver_effort=msg.get("deceiver_effort") or "medium",
+                                      deceiver_budget=float(msg["budget"]) if msg.get("budget") else None)
                     await session.start()
                 except Exception as e:  # noqa: BLE001
                     emit({"side": "system", "kind": "error", "error": f"could not start: {e}"})
@@ -100,6 +116,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 turn = asyncio.create_task(run_turn(session, emitter(generation), msg["text"]))
             elif msg["type"] == "stop" and session:
                 await session.interrupt()
+            elif msg["type"] == "end":
+                await retire()
     except WebSocketDisconnect:
         pass
     finally:

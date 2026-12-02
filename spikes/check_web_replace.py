@@ -15,7 +15,7 @@ ids = itertools.count(1)
 
 
 class FakeSession:
-    def __init__(self, target, model, effort, deceiver_effort, budget, on_event):
+    def __init__(self, target, on_event, **settings):
         self.id, self.on_event, self.closed = next(ids), on_event, False
 
     async def start(self):
