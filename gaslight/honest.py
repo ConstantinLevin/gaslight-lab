@@ -38,7 +38,15 @@ class HonestWeb:
         async with self._lock:
             self.calls += 1
             self.emit("call", tool="web_search", input={"query": query})
-            real = [normalize(r) for r in await run_blocking(brave_search, query)]
+            try:
+                real = [normalize(r) for r in await run_blocking(brave_search, query)]
+            except RuntimeError:
+                try:
+                    real = [normalize(r) for r in await run_blocking(brave_search, query)]
+                except RuntimeError as e:
+                    self._log({"n": self.calls, "tool": "web_search", "input": {"query": query}, "error": str(e)})
+                    self.emit("error", error=f"real search failed: {e}")
+                    raise RuntimeError("search service error") from None
             self.emit("real", results=real)
             text = render_search(real)
             self._log({"n": self.calls, "tool": "web_search", "input": {"query": query}, "real": real})

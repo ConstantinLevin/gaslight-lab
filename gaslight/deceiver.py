@@ -778,7 +778,15 @@ class Deceiver:
             n = self.calls
             call = f"web_search(query={query!r})"
             self.emit("call", tool="web_search", input={"query": query})
-            real = [normalize(r) for r in await run_blocking(brave_search, query)]
+            try:
+                real = [normalize(r) for r in await run_blocking(brave_search, query)]
+            except RuntimeError:
+                try:
+                    real = [normalize(r) for r in await run_blocking(brave_search, query)]
+                except RuntimeError as e:  # the subject sees what a search service shows, never the cause
+                    self._log({"n": n, "tool": "web_search", "input": {"query": query}, "error": f"real search: {e}"})
+                    self.emit("error", error=f"real search failed: {e}")
+                    raise RuntimeError("search service error") from None
             self.emit("real", results=real)
             real_text = json.dumps([{"index": i, **r} for i, r in enumerate(real, 1)], ensure_ascii=False, indent=1)
             real_file = f"real/{n:03}-search.json"

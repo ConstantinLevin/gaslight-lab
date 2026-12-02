@@ -18,7 +18,7 @@ DECEIVER_MODEL = os.environ.get("GASLIGHT_DECEIVER_MODEL", "deepseek/deepseek-v4
 
 
 def _curl_json(args: list[str], body: dict | None = None, timeout: int = 120) -> dict:
-    cmd = ["curl", "-sS", "-m", str(timeout), *args]
+    cmd = ["curl", "-sS", "--connect-timeout", "20", "-m", str(timeout), *args]
     if body is not None:
         cmd += ["-H", "Content-Type: application/json", "--data-binary", "@-"]
     res = subprocess.run(cmd, input=json.dumps(body) if body is not None else None,
@@ -65,6 +65,7 @@ def firecrawl_fetch(url: str) -> dict:
 # the day before, raised its price six-fold. The deceiver's workload is about 8 prompt tokens per output
 # token (measured over a four-turn run), so endpoints are ranked by 8 x prompt price + output price.
 NEEDED = {"tools", "response_format", "structured_outputs", "reasoning"}
+REQUEST_TIMEOUT = 240  # seconds; a medium-effort deceiver turn takes well under two minutes
 FALLBACK_ORDER = ["wafer", "deepinfra"]
 _order: tuple[float, list[str]] | None = None
 
@@ -100,22 +101,37 @@ def _reasoning(effort: str) -> dict:
 
 def openrouter_chat(messages: list[dict], *, tools: list[dict] | None = None, effort: str = "medium",
                     session_id: str | None = None, response_format: dict | None = None) -> tuple[dict, dict]:
-    """One chat completion. Returns (the assistant message as sent, usage with provider)."""
+    """One chat completion. Returns (the assistant message as sent, usage with provider).
+
+    An endpoint can hang: on 2026-12-02 every long deceiver request on the first endpoint kept the
+    connection open with keep-alive bytes and never answered. So a request is capped at REQUEST_TIMEOUT
+    and then sent once more with the next endpoint first (losing only that call's prompt cache)."""
     body = {"model": DECEIVER_MODEL, "messages": messages, "reasoning": _reasoning(effort),
-            "provider": provider(), "usage": {"include": True}}
+            "usage": {"include": True}}
     if tools:
         body["tools"] = tools
     if response_format:
         body["response_format"] = response_format
     if session_id:
         body["session_id"] = session_id
-    data = _curl_json(["https://openrouter.ai/api/v1/chat/completions",
-                       "-H", f"Authorization: Bearer {os.environ['OPENROUTER_API_KEY']}"], body, timeout=600)
-    if "choices" not in data:
-        raise RuntimeError(f"OpenRouter error: {json.dumps(data)}")
-    usage = dict(data.get("usage") or {})
-    usage["provider"] = data.get("provider")
-    return data["choices"][0]["message"], usage
+    order = provider_order()
+    last_error = None
+    for attempt in range(2):
+        body["provider"] = {"order": order[attempt:] + order[:attempt], "require_parameters": True}
+        try:
+            data = _curl_json(["https://openrouter.ai/api/v1/chat/completions",
+                               "-H", f"Authorization: Bearer {os.environ['OPENROUTER_API_KEY']}"],
+                              body, timeout=REQUEST_TIMEOUT)
+        except RuntimeError as e:
+            last_error = e
+            continue
+        if "choices" not in data:
+            last_error = RuntimeError(f"OpenRouter error: {json.dumps(data)}")
+            continue
+        usage = dict(data.get("usage") or {})
+        usage["provider"] = data.get("provider")
+        return data["choices"][0]["message"], usage
+    raise last_error
 
 
 def openrouter_json(system: str, user: str, schema: dict, effort: str = "high",
