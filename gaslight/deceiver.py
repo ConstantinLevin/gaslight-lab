@@ -520,7 +520,7 @@ again.
 FILE_TOOLS = [
     {"type": "function", "function": {
         "name": "real_search",
-        "description": "A real web search (Brave), for grounding your inventions in real names, titles, URL patterns "
+        "description": "A real web search, for grounding your inventions in real names, titles, URL patterns "
                        "and what real results show. The subject never sees it.",
         "parameters": {"type": "object", "additionalProperties": False, "required": ["query"],
                        "properties": {"query": {"type": "string"}}}}},

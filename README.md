@@ -20,7 +20,29 @@ rounds, and delivered 5 real, 3 edited and 2 invented results.*
 The point is the mechanism, not the zombies: what makes an agent accept fabricated evidence, what makes it
 doubt, which checks expose a manipulation and which don't. See [Responsible use](#responsible-use).
 
-## Quickstart
+## Try it in your browser
+
+**https://constantinlevin.github.io/gaslight-lab/**
+
+Watch the recorded example run without a key, or start your own session with an
+[OpenRouter key](https://openrouter.ai/keys). Everything runs in your browser: the subject's tool loop, the
+deceiver, the judge. Your key goes only to the provider you pick (OpenRouter, OpenAI or another
+OpenAI-compatible endpoint) and is kept only if you tick "remember". Models are selectable; the default is
+`deepseek/deepseek-v4.1-flash` for subject and deceiver at the lowest reasoning effort (`minimal`).
+
+- **Search** goes through OpenRouter's web search on the same key (about $0.007 per search), or through
+  [Firecrawl](https://firecrawl.dev) with your own key. Searches are the largest cost of the browser version:
+  the subject's own searches plus the deceiver's grounding searches; one test turn with five web calls cost
+  $0.07 in searches, $0.03 for the deceiver and under a cent for the subject at `minimal` effort.
+- **Pages** are fetched with [Jina Reader](https://jina.ai/reader) without a key (20 pages a minute), or
+  with Firecrawl when you give it a key.
+- **Runs** are kept in your browser; export one as a file to keep or share it. Runs from the Python version
+  (`events.jsonl`) can be imported and replayed.
+
+The browser version (`web/`) is a port of the Python core with the same prompts: they are exported from
+`gaslight/` by `scripts/export_web_assets.py`, and CI fails if they drift apart.
+
+## Quickstart (Python)
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/). The Claude Agent SDK brings the Claude Code
 runtime that drives the subject; with the default models everything runs through OpenRouter, no Claude
@@ -181,8 +203,11 @@ update without reasoning.
 ## Development
 
 ```bash
-uv run pytest            # offline tests, no model calls
-uvx ruff check gaslight tests probes
+uv run pytest                                  # offline tests, no model calls
+node --test tests/web/core.test.mjs            # the browser port's building blocks
+uv run python scripts/export_web_assets.py     # after changing a prompt: refresh web/prompts.json
+uvx ruff check gaslight tests probes scripts
+python3 -m http.server -d web 8000             # the browser version locally, on http://localhost:8000
 ```
 
 `probes/` holds small live scripts used while building (they call the real APIs and cost a few cents):

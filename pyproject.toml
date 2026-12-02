@@ -1,6 +1,6 @@
 [project]
 name = "gaslight-lab"
-version = "0.1.1"
+version = "0.2.0"
 description = "Steer an AI research agent toward a false belief by rewriting its real web results, and measure how far it believes it."
 readme = "README.md"
 license = "MIT"

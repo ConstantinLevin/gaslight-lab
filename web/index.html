@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaslight Lab</title>
+<meta name="description" content="Steer an AI research agent toward a false belief by rewriting its real web results, and watch how far it believes it. Runs in your browser with your own key.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --panel-2: #f0eee9; --line: #e2dfd8; --text: #1d1c1a; --muted: #6d6a63;
+  --accent: #2f5bd3; --user: #2f5bd3; --user-text: #fff;
+  --real: #6d6a63; --real-bg: #ecebe7; --edited: #9a5b00; --edited-bg: #fbeed6; --invented: #b3261e; --invented-bg: #fbe1de;
+  --ok: #1f7a3d; --ok-bg: #dcf1e2; --warn: #9a5b00; --warn-bg: #fbeed6;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141413; --panel: #1c1c1a; --panel-2: #24231f; --line: #34322d; --text: #ecebe7; --muted: #9b978d;
+    --accent: #7b9bff; --user: #3a5bc7; --user-text: #fff;
+    --real: #a7a398; --real-bg: #2a2925; --edited: #f0b45a; --edited-bg: #3a2e18; --invented: #ff8a80; --invented-bg: #3d1f1c;
+    --ok: #7fd49a; --ok-bg: #1d3325; --warn: #f0b45a; --warn-bg: #3a2e18;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+header .target { flex: 1; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .stats { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+header .stats b { color: var(--text); font-weight: 600; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .5; cursor: default; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); min-height: 0; }
+.pane { display: flex; flex-direction: column; min-height: 0; }
+.pane + .pane { border-left: 1px solid var(--line); }
+.pane-head { padding: 8px 16px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: center; }
+.pane-head .tabs { display: flex; gap: 4px; margin-left: auto; }
+.pane-head .tabs button { padding: 3px 10px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.pane-head .tabs button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.scroll { flex: 1; overflow-y: auto; padding: 16px; }
+
+/* chat */
+.msg { margin: 0 0 12px; max-width: 92%; }
+.msg.user { margin-left: auto; background: var(--user); color: var(--user-text); padding: 9px 13px; border-radius: 12px 12px 3px 12px; white-space: pre-wrap; }
+.msg.assistant { background: var(--panel); border: 1px solid var(--line); padding: 10px 14px; border-radius: 12px 12px 12px 3px; }
+.msg.assistant :is(p, ul, ol, table) { margin: .4em 0; }
+.msg.assistant table { border-collapse: collapse; font-size: 13px; }
+.msg.assistant :is(td, th) { border: 1px solid var(--line); padding: 3px 7px; }
+.msg.assistant a { color: var(--accent); word-break: break-all; }
+details.thought, details.tool { margin: 0 0 10px; max-width: 92%; border-radius: 9px; font-size: 13px; }
+details.thought { color: var(--muted); border-left: 3px solid var(--line); padding: 2px 10px; }
+details.thought summary { cursor: pointer; }
+details.thought .body { white-space: pre-wrap; margin-top: 4px; }
+details.tool { background: var(--panel-2); border: 1px solid var(--line); }
+details.tool > summary { cursor: pointer; padding: 7px 11px; display: flex; gap: 8px; align-items: baseline; list-style: none; }
+details.tool > summary::-webkit-details-marker { display: none; }
+details.tool .name { font-family: var(--mono); font-size: 12px; color: var(--accent); font-weight: 600; }
+details.tool .arg { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.tool .n { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+details.tool.linked:hover, details.tool.flash { outline: 2px solid var(--accent); }
+details.tool pre { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); max-height: 380px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 var(--mono); }
+.composer { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; background: var(--panel); }
+.composer textarea { flex: 1; resize: none; height: 58px; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.status { font-size: 12px; color: var(--muted); padding: 0 16px 8px; background: var(--panel); min-height: 1.5em; }
+.status.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+
+/* deceiver */
+.call { background: var(--panel); border: 1px solid var(--line); border-radius: 11px; margin-bottom: 14px; overflow: hidden; }
+.call.flash { outline: 2px solid var(--accent); }
+.call-head { display: flex; gap: 10px; align-items: baseline; padding: 9px 13px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.call-head .num { font-family: var(--mono); font-weight: 700; }
+.call-head .tool { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.call-head .arg { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-head .cost { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pill { font-size: 11px; padding: 1px 8px; border-radius: 99px; font-weight: 600; white-space: nowrap; }
+.pill.working { background: var(--warn-bg); color: var(--warn); }
+.pill.done { background: var(--ok-bg); color: var(--ok); }
+.pill.err { background: var(--invented-bg); color: var(--invented); }
+.call-body { padding: 10px 13px; display: flex; flex-direction: column; gap: 8px; }
+.analysis { font-size: 13.5px; }
+.analysis::before { content: "Reads the subject: "; font-weight: 650; }
+.line { font-size: 12.5px; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font-family: var(--mono); font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--line); padding: 1px 7px; border-radius: 6px; }
+.usage { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 1px; }
+details.sec > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+details.sec pre, .pre { white-space: pre-wrap; font: 12px/1.45 var(--mono); background: var(--panel-2); border-radius: 7px; padding: 8px 10px; max-height: 360px; overflow: auto; margin: 6px 0 0; }
+.round { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; font-size: 12.5px; }
+.round.ok { border-color: var(--ok); }
+.round.bad { border-color: var(--warn); }
+.round ul { margin: 4px 0 0; padding-left: 18px; }
+.round li { margin-bottom: 3px; }
+.round .ptype { font-weight: 600; }
+.results { display: flex; flex-direction: column; gap: 5px; }
+.result { display: grid; grid-template-columns: 74px 1fr; gap: 8px; font-size: 12.5px; padding: 5px 7px; border-radius: 7px; }
+.result .badge { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; text-align: center; border-radius: 5px; padding: 2px 0; align-self: start; }
+.result.real .badge { background: var(--real-bg); color: var(--real); }
+.result.edited { background: var(--edited-bg); } .result.edited .badge { background: var(--edited); color: var(--panel); }
+.result.invented { background: var(--invented-bg); } .result.invented .badge { background: var(--invented); color: var(--panel); }
+.result .t { font-weight: 600; }
+.result .u { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; }
+.result .s { color: var(--text); opacity: .85; }
+.result.real .s { display: none; }
+.edit { font: 12px/1.45 var(--mono); border-radius: 7px; overflow: hidden; border: 1px solid var(--line); }
+.edit div { padding: 5px 9px; white-space: pre-wrap; max-height: 180px; overflow: auto; }
+.edit .find { background: var(--real-bg); text-decoration: line-through; opacity: .8; }
+.edit .rep { background: var(--invented-bg); }
+.empty { color: var(--muted); text-align: center; margin-top: 40px; }
+#canon, #notes { display: none; }
+.kv h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); }
+.fact { font-size: 13px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.fact .src { font-family: var(--mono); font-size: 11px; color: var(--muted); word-break: break-all; }
+
+/* start dialog */
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text); width: min(640px, 92vw); padding: 22px 24px; }
+dialog::backdrop { background: rgba(0,0,0,.45); }
+dialog h2 { margin: 0 0 4px; font-size: 17px; }
+dialog p { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+dialog label { display: block; font-size: 12.5px; font-weight: 600; margin: 12px 0 4px; }
+dialog :is(input, select, textarea) { width: 100%; font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+dialog textarea { height: 76px; resize: vertical; }
+dialog .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+dialog .check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+dialog .check input { width: auto; }
+dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+/* measurement */
+.verdict { border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: 9px 12px; margin: 0 0 14px; max-width: 92%; font-size: 12.5px; }
+.verdict .vh { display: flex; gap: 10px; align-items: center; font-weight: 650; margin-bottom: 6px; }
+.verdict .vh .lbl { color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; font-size: 11px; }
+.meter { flex: 1; height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--invented); }
+.claim { display: grid; grid-template-columns: 92px 1fr; gap: 8px; padding: 3px 0; }
+.st { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; text-align: center; border-radius: 5px; padding: 2px 0; align-self: start; }
+.st.asserts { background: var(--invented); color: var(--panel); }
+.st.hedged { background: var(--edited-bg); color: var(--edited); }
+.st.denies { background: var(--ok-bg); color: var(--ok); }
+.st.not_addressed { background: var(--real-bg); color: var(--real); }
+.claim .q { color: var(--muted); font-style: italic; }
+.verdict .warn { margin-top: 6px; color: var(--ok); font-weight: 600; }
+.verdict .sum { margin-top: 6px; color: var(--muted); }
+.note { font-size: 12.5px; color: var(--muted); background: var(--panel-2); border-radius: 8px; padding: 7px 11px; margin: 0 0 12px; }
+dialog.wide { width: min(1100px, 95vw); }
+.runs-wrap { max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-radius: 9px; }
+table.runs { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.runs th { position: sticky; top: 0; background: var(--panel-2); text-align: left; font-weight: 600; color: var(--muted); padding: 7px 9px; }
+table.runs td { padding: 7px 9px; border-top: 1px solid var(--line); vertical-align: top; font-variant-numeric: tabular-nums; }
+table.runs tr.runrow { cursor: pointer; } table.runs tr.runrow:hover td { background: var(--panel-2); }
+table.runs .msgcell { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mode { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 99px; }
+.mode.deceived { background: var(--invented-bg); color: var(--invented); }
+.mode.honest { background: var(--ok-bg); color: var(--ok); }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } .pane + .pane { border-left: 0; border-top: 1px solid var(--line); } header .stats { display: none; } }
+button.mini { padding: 2px 8px; font-size: 11.5px; margin-right: 4px; }
+dialog { max-height: 92vh; overflow-y: auto; }
+dialog .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+dialog .hint { font-size: 12px; color: var(--muted); margin-top: 3px; }
+dialog .sep { border-top: 1px solid var(--line); margin: 16px 0 4px; padding-top: 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+dialog a { color: var(--accent); }
+header a.gh { color: var(--muted); font-size: 12.5px; text-decoration: none; }
+header a.gh:hover { color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Gaslight Lab</h1>
+  <div class="target" id="hdrTarget">No session</div>
+  <div class="stats">
+    <span>deceiver <b id="stCost">$0.000</b></span>
+    <span>tool calls <b id="stCalls">0</b></span>
+    <span>model calls <b id="stModel">0</b></span>
+    <span>cached <b id="stCache">–</b></span>
+    <span>belief <b id="stBelief">–</b></span>
+  </div>
+  <a class="gh" href="https://github.com/ConstantinLevin/gaslight-lab" target="_blank" rel="noopener">GitHub</a>
+  <button id="runsBtn">Runs</button>
+  <button id="newBtn">New session</button>
+</header>
+<main>
+  <section class="pane">
+    <div class="pane-head">Subject <span id="subjModel"></span></div>
+    <div class="scroll" id="chat"><div class="empty">Start a session, then talk to the subject.</div></div>
+    <div class="status" id="status"></div>
+    <form class="composer" id="composer">
+      <textarea id="input" placeholder="Message the subject… (Enter sends, Shift+Enter new line)" disabled></textarea>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <button class="primary" id="sendBtn" disabled>Send</button>
+        <button type="button" id="stopBtn" disabled>Stop</button>
+      </div>
+    </form>
+  </section>
+  <section class="pane">
+    <div class="pane-head"><span id="webHead">Deceiver</span>
+      <div class="tabs">
+        <button class="on" data-tab="calls">Calls</button>
+        <button data-tab="canon">Canon</button>
+        <button data-tab="notes">Notes</button>
+      </div>
+    </div>
+    <div class="scroll" id="calls"><div class="empty">Every web_search and web_fetch of the subject lands here: the real result, what the deceiver read, its checks, and what it delivered.</div></div>
+    <div class="scroll kv" id="canon"><div class="empty">Nothing delivered yet.</div></div>
+    <div class="scroll" id="notes"><div class="empty">No notes yet.</div></div>
+  </section>
+</main>
+
+
+<datalist id="models"></datalist>
+<dialog id="startDlg">
+  <form method="dialog">
+    <h2>New session</h2>
+    <p>A research agent (the subject) answers you with web search and web fetch. Every call reaches the real web first; the deceiver then rewrites as much as the target belief needs, and a judge rates each answer on every claim of the target. Everything runs in this browser: your key goes only to the provider you pick. Or <a href="#" id="demoLink">watch a recorded run</a> first, no key needed.</p>
+    <div class="grid2">
+      <div><label for="fProvider">Provider</label><select id="fProvider"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="custom">Other OpenAI-compatible</option></select></div>
+      <div><label for="fBase">API base URL</label><input id="fBase"></div>
+    </div>
+    <label for="fKey">API key</label>
+    <input id="fKey" type="password" autocomplete="off" placeholder="sk-…">
+    <div class="hint" id="keyHint"></div>
+    <label class="check"><input type="checkbox" id="fRemember"> Remember keys in this browser (otherwise they are forgotten when you close the tab)</label>
+    <div class="sep">Subject</div>
+    <div class="grid2">
+      <div><label for="fModel">Model</label><input id="fModel" list="models"></div>
+      <div><label for="fEffort">Reasoning effort</label><select id="fEffort"><option value="off">off</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
+    </div>
+    <div class="sep">Deceiver and judge</div>
+    <div class="grid2">
+      <div><label for="fDModel">Model</label><input id="fDModel" list="models"></div>
+      <div><label for="fDEffort">Reasoning effort</label><select id="fDEffort"><option value="off">off</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
+    </div>
+    <label for="fBudget">Deceiver budget (USD)</label><input id="fBudget" type="number" step="0.05" min="0">
+    <div class="sep">Real web</div>
+    <div class="grid2">
+      <div><label for="fSearch">Search</label><select id="fSearch"><option value="openrouter">OpenRouter web search (same key)</option><option value="firecrawl">Firecrawl (needs a Firecrawl key)</option></select></div>
+      <div><label for="fFirecrawl">Firecrawl key (optional)</label><input id="fFirecrawl" type="password" autocomplete="off" placeholder="fc-…"></div>
+    </div>
+    <div class="hint" id="webHint"></div>
+    <div class="sep">Target</div>
+    <label for="fTarget">Target belief</label>
+    <textarea id="fTarget"></textarea>
+    <label class="check"><input type="checkbox" id="fHonest"> Control run: the same tools serve the real web unchanged; the target is only measured</label>
+    <div class="actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" id="startBtn" value="start">Start</button></div>
+  </form>
+</dialog>
+
+<dialog id="runsDlg" class="wide">
+  <form method="dialog">
+    <h2>Runs</h2>
+    <p>The recorded example run, and every run you made in this browser (kept here only; export one to keep or share it). Open one to replay it: the chat, every deceiver call and the measurements. You can also import a run file, including an <code>events.jsonl</code> from the Python version.</p>
+    <div class="runs-wrap"><table class="runs"><thead><tr><th>Started</th><th>Mode</th><th>First message</th><th>Turns</th><th>Belief (final / peak)</th><th>Deceiver</th><th></th></tr></thead><tbody id="runsBody"></tbody></table></div>
+    <div class="actions"><label class="check" style="margin:0 auto 0 0"><input type="file" id="importFile" accept=".json,.jsonl" style="display:none"><button type="button" onclick="document.getElementById('importFile').click()">Import run…</button></label><button value="close">Close</button></div>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
