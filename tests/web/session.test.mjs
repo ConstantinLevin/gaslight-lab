@@ -58,3 +58,41 @@ test("a turn ends only after the judge has rated the answer", async () => {
   assert.equal(order[order.length - 1], "send resolved");
   assert.equal(order[order.length - 2], "judge:verdict");
 });
+
+test("no model request, and no retry, starts after Stop", async () => {
+  const { LLM } = await import("../../web/js/llm.js");
+  const started = [];
+  const realFetch = globalThis.fetch;
+  const ctrl = new AbortController();
+  // the first request is cut off by Stop while it runs
+  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+    started.push(url);
+    if (ctrl.signal.aborted) {  // a request started after Stop: answer it, so the assertions below catch it
+      resolve(new Response(JSON.stringify({ choices: [{ message: { content: "late" } }] }), { status: 200 }));
+      return;
+    }
+    const fail = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    init.signal.addEventListener("abort", fail);
+    ctrl.abort();
+    if (init.signal.aborted) fail();
+  });
+  try {
+    const llm = new LLM({ baseUrl: "https://openrouter.ai/api/v1", apiKey: "test" });
+    await assert.rejects(llm.chat({ model: "m", messages: [], signal: ctrl.signal }), /stopped/);
+    assert.equal(started.length, 1);
+    await assert.rejects(llm.chat({ model: "m", messages: [], signal: ctrl.signal }), /stopped/);
+    assert.equal(started.length, 1);
+
+    // the deceiver's checker and canon calls go through ask(): a stopped request is not retried
+    const calls = [];
+    const stub = { async json() { calls.push(1); ctrl2.abort(); throw new Error("stopped"); } };
+    const ctrl2 = new AbortController();
+    const d = new Deceiver({ P, llm: stub, realWeb: {}, model: "m", effort: "minimal", target: "t", claims: ["c"],
+                             subjectSystem: "s", budget: null, transcript: () => "", onEvent: () => {}, sessionId: "x" });
+    d.setSignal(ctrl2.signal);
+    await assert.rejects(d.ask("sys", "prompt", {}, "check"), /stopped/);
+    assert.equal(calls.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

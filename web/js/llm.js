@@ -28,6 +28,7 @@ export class LLM {
     }
     let lastError;
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (signal?.aborted) throw new Error("stopped");  // never start a request, or a retry, after Stop
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
       const onAbort = () => ctrl.abort();

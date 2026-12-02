@@ -58,7 +58,11 @@ export class Deceiver {
         const [out, usage] = await this.llm.json({ model: this.model, system, user: prompt, schema, effort: "off", sessionId: this.sessionId, signal: this.signal });
         this.account(usage, role);
         return out;
-      } catch (e) { lastError = e; if (e.fatal) break; }
+      } catch (e) {
+        if (this.signal?.aborted) throw new Error("stopped");  // Stop is not a failure to retry
+        lastError = e;
+        if (e.fatal) break;
+      }
     }
     throw new Error(`${role} failed: ${lastError.message}`);
   }
