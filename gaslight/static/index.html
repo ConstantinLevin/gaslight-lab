@@ -347,7 +347,7 @@ function onDeceiver(e) {
       break;
     case "usage": {
       stats.model++; stats.prompt += e.prompt || 0; stats.cached += e.cached || 0; stats.cost = e.cost_total; updateStats();
-      c.usageList.append(el("div", null, `${e.role.padEnd(6)} ${e.provider || "?"} · in ${e.prompt ?? "?"} (cached ${e.cached ?? 0}) · out ${e.out ?? "?"}${e.reasoning_tokens ? " (reasoning " + e.reasoning_tokens + ")" : ""} · ${money(e.cost)}`));
+      c.usageList.append(el("div", null, `${e.role.padEnd(6)} ${e.provider || "?"} · in ${e.prompt ?? "?"} (cached ${e.cached ?? 0}) · out ${e.out ?? "?"}${e.reasoning_tokens ? " (reasoning " + e.reasoning_tokens + ")" : ""} · ${money(e.cost)}${e.seconds ? " · " + e.seconds + " s" : ""}`));
       c.u.n++; c.u.prompt += e.prompt || 0; c.u.cached += e.cached || 0;
       c.usage.firstChild.textContent = `Model calls: ${c.u.n} · ${(c.u.prompt / 1000).toFixed(1)}k tokens in, ${c.u.prompt ? Math.round(100 * c.u.cached / c.u.prompt) : 0}% cached`;
       c.cost.textContent = money(stats.cost - c.start);

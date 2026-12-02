@@ -638,7 +638,7 @@ class Deceiver:
                   cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
                   out=usage.get("completion_tokens"),
                   reasoning_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-                  cost=usage.get("cost"))
+                  cost=usage.get("cost"), seconds=usage.get("seconds"))
 
     async def _ask(self, system: str, prompt: str, schema: dict, role: str, effort: str) -> dict:
         self._budget()
